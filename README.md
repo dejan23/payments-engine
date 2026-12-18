@@ -180,14 +180,52 @@ It gives the same output with two exceptions:
 - The input is cut into chunks at line feeds, so a quoted field with a line
   break inside, or a quote that is never closed, can be read differently.
 
-## Many concurrent streams
+## Many concurrent TCP streams
 
-Both runners take any `Read`, so a TCP stream works the same as a file. To serve
-thousands of streams against one shared ledger I would not put a lock around
-the engine. I would shard by client ID: each worker thread owns its own
-`Engine` and receives the transactions for its clients over a channel, in
-arrival order. This works because a dispute only ever concerns the deposits
-of the client who sends it, so the deposit store can live in that client's
-shard and no balance is touched by two workers. The one check that would
-need shared state is spotting a deposit ID reused by a client in a different
-shard.
+The program itself only reads files. This is how the code would carry over to a
+server with thousands of connections.
+
+**A separate ledger per stream** needs nothing new. Both runners take any
+`Read`, and a `TcpStream` is one, so each connection can have its own run. The
+accounts are written when the client closes its side. The single-threaded
+runner fits better here: it applies rows as they arrive, while the
+multithreaded one waits for about 1 MB at a time, and the connections already
+keep the cores busy.
+
+**One ledger shared by all streams** needs a different setup around the same
+`Engine`:
+
+```
+connections           parse rows, pick the worker by client ID
+     |
+bounded channels      one per worker
+     |
+workers               one Engine each, for its own clients
+```
+
+This is the split `src/runner/multi.rs` already uses. I would not put a lock
+around a single engine, because every connection would wait for it. Splitting
+by client works because a dispute only ever concerns a deposit of the client
+who sends it, so a client's balance and deposits live with one worker.
+
+What I would have to settle before building it:
+
+- **Order.** Rows from one connection stay in order. Between connections there
+  is no order except arrival, so a dispute can overtake its deposit if the two
+  come in on different streams, and it would be ignored. Either all rows of a
+  client have to use one connection, or the senders have to number them.
+- **Slow workers.** The channels are bounded, so a full one makes its
+  connections stop reading, and TCP then slows the sender down. One busy client
+  can hold up others that share its worker.
+- **Number of connections.** One blocking thread per connection becomes
+  wasteful in the thousands. I would read the sockets with an async runtime
+  such as Tokio and keep the engines on a few ordinary threads, since their
+  work is pure computation.
+- **Reading balances.** A long-lived server has no end of input. Each worker
+  would answer a request for its accounts between two rows. A report over all
+  workers is then not one exact moment unless they all pause at the same point.
+- **Duplicate deposit IDs.** Two clients on different workers could use the same
+  ID unnoticed. Catching that needs state shared by the workers.
+- **Memory and restarts.** Deposits stay in memory for as long as the process
+  lives, and a crash loses them. A real server would need to store them, and to
+  recognise rows that a client sends again after reconnecting.
