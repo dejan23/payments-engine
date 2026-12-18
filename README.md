@@ -109,7 +109,9 @@ skipped 2 of 6 rows
 ```
 
 Quotes follow the usual CSV rules, so a quote that is never closed turns the
-rest of the file into one field, and the rows inside it are lost with it.
+rest of the file into one field. The rows inside it are lost, and the whole
+field is held in memory. A server reading from strangers should limit the length
+of a row.
 
 Failing to open or read the input, or a header without the expected columns,
 ends the run with a message and no output. Accounts are only written after the
@@ -121,19 +123,22 @@ any balance or dispute state changes.
 
 ## Efficiency
 
-Rows are read and applied one at a time, so memory does not depend on the size
-of the file. It depends on two maps:
+Rows are read and applied one at a time, so the file is never loaded as a whole.
+Memory depends on two maps:
 
 - accounts, at most 65,536 small entries;
 - deposits, one entry each, kept for the whole run because any deposit can be
-  disputed later. They take roughly 80 to 120 bytes each, depending on how full
-  the hash table is.
+  disputed later. They take roughly 60 to 120 bytes each, depending on how
+  recently the hash table had to grow.
 
 On an Apple M1 Pro, a release build takes about 3 seconds and 430 MB of memory
-for ten million rows (312 MB), a little over half of them deposits. A file that
-used most of the `u32` range for deposits would not fit in memory on an ordinary
-machine. The next step there would be a more compact deposit record or a store
-on disk.
+for ten million rows (312 MB), a little over half of them deposits. `Cargo.toml`
+turns on optimisation for plain `cargo run` as well, which would otherwise be
+about eight times slower.
+
+I also built and measured multithreaded versions. The fastest was almost five
+times as fast, but I chose the simpler code. [BENCHMARKS.md](BENCHMARKS.md) has
+the comparison.
 
 ## Many concurrent TCP streams
 
@@ -152,3 +157,40 @@ Two things would need a decision first. Rows on different streams have no fixed
 order, so a dispute could arrive before its deposit unless each client keeps to
 one stream. And a deposit ID used by two clients would go unnoticed, because
 their workers do not see each other's deposits.
+
+## Questions and answers
+
+**Why remove a faster multithreaded version?**
+It was correct for valid input, but it added about 300 lines that are hard to
+review, to save two seconds on ten million rows. I would bring it back if files
+were much larger or had to be processed within a deadline. Splitting by client
+means the engine itself would not have to change.
+
+**How would you store billions of deposits?**
+With a smaller record and not in a hash map. An amount fits in 8 bytes as a
+whole number of ten-thousandths if the limit comes down to about 900 trillion.
+With 2 bytes for the client and 1 for the state, that is 11 bytes per deposit.
+Transaction IDs are `u32`, so the ID can be the position in a file and needs no
+space of its own. The full range would take about 47 GB on disk, and the
+operating system would keep the parts in use in memory.
+
+**Why does a frozen account refuse deposits but accept disputes?**
+A freeze stops the client from moving money until someone has looked at the
+account. Disputes come from the other side, and refusing them would not make
+them go away. The balance would only stop matching what the client owes. A bank
+that wants deposits to pay off a debt could allow them by removing one check in
+`Account::deposit`.
+
+**What would change for 10,000 connections that are mostly idle?**
+A thread per connection would mostly wait and cost memory. I would read the
+sockets with an async runtime such as Tokio and keep the engines on a few
+ordinary threads, since their work is pure computation. Idle connections would
+also need a timeout.
+
+**If available is negative and the client deposits more, how much can they
+withdraw?**
+Only what is left above zero. With -8 available, a deposit of 10 leaves 2 to
+withdraw. `Account::withdraw` decides this by comparing the amount with
+available, so the debt is paid off first without a special case. This applies
+while the dispute is open. After a chargeback the account is locked and takes no
+deposits.

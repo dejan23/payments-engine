@@ -140,6 +140,7 @@ impl TryFrom<RawRecord<'_>> for Transaction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::TransactionReader;
 
     fn amount(text: &str) -> Result<Decimal, RecordError> {
         text.parse::<Amount>().map(Amount::value)
@@ -214,18 +215,11 @@ mod tests {
         );
     }
 
-    fn parse(row: &str) -> Result<Transaction, String> {
-        let mut reader = csv::ReaderBuilder::new()
-            .has_headers(false)
-            .flexible(true)
-            .trim(csv::Trim::All)
-            .from_reader(row.as_bytes());
-        let headers = csv::StringRecord::from(vec!["type", "client", "tx", "amount"]);
-        let record = reader.records().next().unwrap().unwrap();
-        let raw: RawRecord = record
-            .deserialize(Some(&headers))
-            .map_err(|error| error.to_string())?;
-        Transaction::try_from(raw).map_err(|error| error.to_string())
+    /// Reads one row the way the program does.
+    fn parse(row: &str) -> Result<Transaction, RecordError> {
+        let input = format!("type,client,tx,amount\n{row}\n");
+        let mut reader = TransactionReader::new(input.as_bytes()).unwrap();
+        reader.next().unwrap().unwrap()
     }
 
     #[test]
@@ -291,7 +285,7 @@ mod tests {
 
     #[test]
     fn deposits_and_withdrawals_need_an_amount() {
-        let missing = Err(RecordError::MissingAmount.to_string());
+        let missing = Err(RecordError::MissingAmount);
         assert_eq!(parse("deposit,1,10,"), missing);
         assert_eq!(parse("withdrawal,1,10"), missing);
     }
