@@ -14,16 +14,22 @@ results="samples/runs.txt"
 cargo build --release --quiet --bins --examples
 mkdir -p samples
 
+failed() {
+    echo "error: the timed run failed:" >&2
+    cat "$raw" >&2
+    exit 1
+}
+
 # Appends "<seconds> <peak bytes>" for one run to the results file.
 measure() {
     case "$(uname)" in
         Darwin)
-            /usr/bin/time -l "$bin/payments-engine" "$1" 2>"$raw" >"$2"
+            /usr/bin/time -l "$bin/payments-engine" "$1" 2>"$raw" >"$2" || failed
             awk '/ real /{s=$1} /maximum resident/{m=$1} END{print s, m}' "$raw"
             ;;
         *)
             # Needs GNU time, which some distributions package separately.
-            /usr/bin/time -f 'bench %e %M' "$bin/payments-engine" "$1" 2>"$raw" >"$2"
+            /usr/bin/time -f 'bench %e %M' "$bin/payments-engine" "$1" 2>"$raw" >"$2" || failed
             awk '/^bench /{print $2, $3 * 1024}' "$raw"
             ;;
     esac >>"$results"
