@@ -158,7 +158,8 @@ would have to drop to about 900 trillion to fit in 8 bytes.
 
 ## Many concurrent TCP streams
 
-`run` takes any `Read`, so a TCP stream with its own ledger would already work.
+The program only reads files and has no server. The engine would not need to
+change to read from a TCP stream, though, because `run` takes any `Read`.
 
 For thousands of streams feeding one ledger, I would not put a lock around the
 engine. I would split the clients over a few worker threads, each with its own
