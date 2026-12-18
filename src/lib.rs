@@ -155,6 +155,50 @@ mod tests {
     }
 
     #[test]
+    fn rows_lost_to_a_quote_are_reported() {
+        let reason = "row has a line break in it, possibly from an unclosed quote";
+        for (input, accounts, report) in [
+            // A dispute ignores its amount, so nothing else would notice.
+            (
+                "type,client,tx,amount\ndeposit,1,1,5\ndispute,1,1,\"\ndeposit,2,2,7\n",
+                "1,5,0,5,false\n",
+                format!("skipped 1 of 2 rows\n  row 2: {reason}"),
+            ),
+            // The same in a column the engine does not know. The quote is
+            // closed two rows later, after which reading goes on as usual.
+            (
+                "type,client,tx,amount,note\ndeposit,1,1,5,\"a\r\ndeposit,2,2,7,b\"\r\n\
+                 deposit,3,3,9,c\r\n",
+                "3,9,0,9,false\n",
+                format!("skipped 1 of 2 rows\n  row 1: {reason}"),
+            ),
+        ] {
+            let (output, summary) = run_text(input);
+            let expected = format!("client,available,held,total,locked\n{accounts}");
+            assert_eq!(output, expected, "{input:?}");
+            assert_eq!(summary.to_string(), report, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn an_unclosed_quote_in_the_header_stops_the_run() {
+        let input = "type,client,tx,amount,\"note\ndeposit,1,1,5,x\n";
+        let mut output = Vec::new();
+        let result = run(input.as_bytes(), &mut output);
+        assert!(matches!(result, Err(RunError::HeaderLineBreak)));
+        assert!(output.is_empty());
+    }
+
+    #[test]
+    fn special_characters_in_a_type_are_escaped() {
+        let (_, summary) = run_text("type,client,tx,amount\n\u{1b}[31mred,1,1,5\n");
+        assert_eq!(
+            summary.to_string(),
+            "skipped 1 of 1 rows\n  row 1: unknown transaction type \"\\u{1b}[31mred\""
+        );
+    }
+
+    #[test]
     fn unknown_columns_may_repeat() {
         let (output, _) = run_text("note,type,client,tx,amount,note\nx,deposit,2,1,5,y\n");
         assert_eq!(

@@ -33,6 +33,9 @@ impl<R: Read> TransactionReader<R> {
     }
 
     fn parse(&mut self) -> Result<Transaction, RecordError> {
+        if has_line_break(&self.record) {
+            return Err(RecordError::LineBreak);
+        }
         // Trimming copies the whole row, so only do it when there is padding.
         if self.record.iter().any(|field| field.trim() != field) {
             self.record.trim();
@@ -64,11 +67,14 @@ impl<R: Read> Iterator for TransactionReader<R> {
 }
 
 /// Fails on a missing, misspelled or repeated column, which would otherwise make
-/// every row look malformed. Other columns are ignored. An empty file has no
-/// header and no rows, and is fine.
+/// every row look malformed, and on a line break. Other columns are ignored. An
+/// empty file has no header and no rows, and is fine.
 fn check_columns(headers: &StringRecord) -> Result<(), RunError> {
     if headers.is_empty() {
         return Ok(());
+    }
+    if has_line_break(headers) {
+        return Err(RunError::HeaderLineBreak);
     }
     for column in COLUMNS {
         match headers.iter().filter(|header| *header == column).count() {
@@ -78,6 +84,16 @@ fn check_columns(headers: &StringRecord) -> Result<(), RunError> {
         }
     }
     Ok(())
+}
+
+/// Only a quoted field can contain a line break. No transaction needs one, and
+/// an unclosed quote pulls the rows after it into the field, so accepting it
+/// could lose those rows without a word.
+fn has_line_break(record: &StringRecord) -> bool {
+    record
+        .as_slice()
+        .bytes()
+        .any(|byte| matches!(byte, b'\n' | b'\r'))
 }
 
 /// The cause of a row error without the position the CSV crate adds, because

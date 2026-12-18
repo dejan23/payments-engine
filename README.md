@@ -20,8 +20,8 @@ client,available,held,total,locked
 
 Anything meant for a person goes to stderr. The exit code is 0 when the file
 was processed and 2 when the number of arguments is wrong. It is 1 when the
-input could not be read, its header misses or repeats a required column, or the
-output could not be written.
+input could not be read, its header is not usable or the output could not be
+written.
 
 ## Layout
 
@@ -68,8 +68,12 @@ Where the task left room, I picked what a bank would most likely want.
 - Amounts must be greater than zero, written with digits and an optional
   decimal point, with at most four decimal places. `2.50000` is fine because
   the extra digits are zeros, while `2.50001`, `-1`, `+1` and `1e3` are not.
-- Dispute, resolve and chargeback rows may leave the amount empty or leave the
-  column out. If an amount is given there, it is ignored.
+  IDs are read by the `csv` crate, which is less strict: `+1` is 1 and `0x10`
+  is 16.
+- Balances are printed without trailing zeros, so `1.5` and not `1.5000`.
+- Dispute, resolve and chargeback rows may leave the amount empty. They may also
+  end before it when `amount` is the last column. If an amount is given there,
+  it is ignored.
 - The first row is the header and must name each of the four columns once.
   Columns are matched by name, so their order does not matter. Names and types
   are lowercase.
@@ -114,14 +118,17 @@ skipped 2 of 6 rows
 
 Quotes follow the usual CSV rules, so a quote that is never closed turns the
 rest of the file into one field. The rows inside it are lost, and the whole
-field is held in memory. A server reading from strangers should limit the length
-of a row.
+field is held in memory. No transaction needs a line break, so a row that
+contains one is refused and counted as skipped instead of losing the others
+silently. A server reading from strangers should also limit the length of a row.
+Text right after a closing quote is joined to the field, so `"5"0` is read as
+50.
 
 Failing to open or read the input ends the run with a message and no output. So
-does a header that is missing one of the four columns or names one twice, since
-no row could be read correctly. Other columns are ignored. Accounts are only
-written after the whole input has been read, so a failed read never prints a
-partial result.
+does a header that is missing one of the four columns, names one twice or
+contains a line break, since no row could be read correctly. Other columns are
+ignored. Accounts are only written after the whole input has been read, so a
+failed read never prints a partial result.
 
 There is no `unsafe` code and no `unwrap` or `expect` outside tests. All
 arithmetic is checked, and an operation that would overflow is refused before

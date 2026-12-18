@@ -20,9 +20,11 @@ impl Amount {
     /// `Decimal` carries about 28 significant digits. Staying this far below
     /// that keeps every sum and difference exact, with no silent rounding.
     ///
-    /// The value is 10^18, spelled as the low and middle 32-bit words that
-    /// the `const` constructor takes.
-    pub const LIMIT: Decimal = Decimal::from_parts(0xA764_0000, 0x0DE0_B6B3, 0, false, 0);
+    /// The `const` constructor takes the number as 32-bit halves.
+    pub const LIMIT: Decimal = {
+        let limit: u64 = 1_000_000_000_000_000_000;
+        Decimal::from_parts(limit as u32, (limit >> 32) as u32, 0, false, 0)
+    };
 
     pub fn new(value: Decimal) -> Result<Self, RecordError> {
         if value <= Decimal::ZERO {
@@ -89,22 +91,12 @@ pub enum Transaction {
 #[derive(Debug, Deserialize)]
 pub struct RawRecord<'a> {
     #[serde(rename = "type")]
-    kind: Kind,
+    kind: &'a str,
     client: ClientId,
     tx: TxId,
     // Kept as text so the amount is never parsed through a float.
     #[serde(default)]
     amount: Option<&'a str>,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Kind {
-    Deposit,
-    Withdrawal,
-    Dispute,
-    Resolve,
-    Chargeback,
 }
 
 impl TryFrom<RawRecord<'_>> for Transaction {
@@ -120,19 +112,20 @@ impl TryFrom<RawRecord<'_>> for Transaction {
         let amount = || amount.ok_or(RecordError::MissingAmount)?.parse::<Amount>();
 
         Ok(match kind {
-            Kind::Deposit => Transaction::Deposit {
+            "deposit" => Transaction::Deposit {
                 client,
                 tx,
                 amount: amount()?,
             },
-            Kind::Withdrawal => Transaction::Withdrawal {
+            "withdrawal" => Transaction::Withdrawal {
                 client,
                 tx,
                 amount: amount()?,
             },
-            Kind::Dispute => Transaction::Dispute { client, tx },
-            Kind::Resolve => Transaction::Resolve { client, tx },
-            Kind::Chargeback => Transaction::Chargeback { client, tx },
+            "dispute" => Transaction::Dispute { client, tx },
+            "resolve" => Transaction::Resolve { client, tx },
+            "chargeback" => Transaction::Chargeback { client, tx },
+            _ => return Err(RecordError::UnknownType(kind.to_owned())),
         })
     }
 }
@@ -292,8 +285,12 @@ mod tests {
 
     #[test]
     fn rejects_unknown_types_and_out_of_range_ids() {
-        assert!(parse("transfer,1,10,1").is_err());
-        assert!(parse("Deposit,1,10,1").is_err());
+        for kind in ["transfer", "Deposit", ""] {
+            assert_eq!(
+                parse(&format!("{kind},1,10,1")),
+                Err(RecordError::UnknownType(kind.to_owned()))
+            );
+        }
         assert!(parse("deposit,65536,10,1").is_err());
         assert!(parse("deposit,-1,10,1").is_err());
         assert!(parse("deposit,one,10,1").is_err());
