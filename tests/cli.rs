@@ -141,6 +141,48 @@ fn duplicate_deposit_ids_are_ignored() {
 }
 
 #[test]
+fn reused_withdrawal_ids_are_ignored() {
+    let output = assert_accounts(
+        "duplicate_withdrawal.csv",
+        &["1,14,0,14,false", "2,5,0,5,false"],
+    );
+    assert_eq!(
+        stderr(&output),
+        "skipped 4 of 8 rows\n  \
+         row 3: transaction 2 already exists\n  \
+         row 4: transaction 1 already exists\n  \
+         row 5: transaction 2 already exists\n  \
+         row 6: insufficient available funds\n"
+    );
+}
+
+#[test]
+fn a_stray_quote_does_not_swallow_other_rows() {
+    let output = assert_accounts(
+        "quotes.csv",
+        &["1,0,12.5,12.5,false", "2,3,0,3,false", "3,6,0,6,false"],
+    );
+    assert_eq!(
+        stderr(&output),
+        "skipped 2 of 6 rows\n  \
+         row 2: unknown transaction type \"\\\"deposit\"\n  \
+         row 3: amount is not a plain decimal number\n"
+    );
+}
+
+#[test]
+fn ids_must_be_plain_numbers_in_range() {
+    let output = assert_accounts("invalid_ids.csv", &["1,2,0,2,false"]);
+    assert_eq!(
+        stderr(&output),
+        "skipped 3 of 4 rows\n  \
+         row 2: client \"+1\" is not a valid ID\n  \
+         row 3: tx \"0x10\" is not a valid ID\n  \
+         row 4: client \"65536\" is not a valid ID\n"
+    );
+}
+
+#[test]
 fn header_only_input_gives_header_only_output() {
     let output = assert_accounts("header_only.csv", &[]);
     assert_eq!(stderr(&output), "");

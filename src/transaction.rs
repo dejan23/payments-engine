@@ -92,8 +92,9 @@ pub enum Transaction {
 pub struct RawRecord<'a> {
     #[serde(rename = "type")]
     kind: &'a str,
-    client: ClientId,
-    tx: TxId,
+    // Kept as text because the CSV crate would also read `+1` and `0x10`.
+    client: &'a str,
+    tx: &'a str,
     // Kept as text so the amount is never parsed through a float.
     #[serde(default)]
     amount: Option<&'a str>,
@@ -109,6 +110,8 @@ impl TryFrom<RawRecord<'_>> for Transaction {
             tx,
             amount,
         } = record;
+        let client = parse_id("client", client)?;
+        let tx = parse_id("tx", tx)?;
         let amount = || amount.ok_or(RecordError::MissingAmount)?.parse::<Amount>();
 
         Ok(match kind {
@@ -128,6 +131,19 @@ impl TryFrom<RawRecord<'_>> for Transaction {
             _ => return Err(RecordError::UnknownType(kind.to_owned())),
         })
     }
+}
+
+/// Reads an ID written in plain digits that fits its type.
+fn parse_id<T: FromStr>(column: &'static str, text: &str) -> Result<T, RecordError> {
+    let invalid = || RecordError::InvalidId {
+        column,
+        value: text.to_owned(),
+    };
+    // The standard parser also takes a plus sign.
+    if !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    text.parse().map_err(|_| invalid())
 }
 
 #[cfg(test)]
@@ -284,17 +300,44 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_types_and_out_of_range_ids() {
+    fn rejects_unknown_types() {
         for kind in ["transfer", "Deposit", ""] {
             assert_eq!(
                 parse(&format!("{kind},1,10,1")),
                 Err(RecordError::UnknownType(kind.to_owned()))
             );
         }
-        assert!(parse("deposit,65536,10,1").is_err());
-        assert!(parse("deposit,-1,10,1").is_err());
-        assert!(parse("deposit,one,10,1").is_err());
-        assert!(parse("deposit,1,4294967296,1").is_err());
-        assert!(parse("deposit,1,,1").is_err());
+    }
+
+    #[test]
+    fn rejects_ids_that_are_not_plain_digits_in_range() {
+        let invalid = |column, value: &str| {
+            Err(RecordError::InvalidId {
+                column,
+                value: value.to_owned(),
+            })
+        };
+        for id in ["65536", "-1", "+1", "0x10", "1.0", "one", ""] {
+            assert_eq!(parse(&format!("deposit,{id},10,1")), invalid("client", id));
+        }
+        for id in ["4294967296", "-1", "+1", "0x10", "1.0", "one", ""] {
+            assert_eq!(parse(&format!("deposit,1,{id},1")), invalid("tx", id));
+        }
+        assert!(parse("deposit,65535,4294967295,1").is_ok());
+    }
+
+    #[test]
+    fn only_a_pair_of_quotes_around_a_field_is_removed() {
+        assert_eq!(
+            parse("\"deposit\",\"7\", \"8\" ,\" 1.25 \""),
+            parse("deposit,7,8,1.25")
+        );
+        for amount in ["\"5\"0", "\"5", "5\"", "\""] {
+            assert_eq!(
+                parse(&format!("deposit,7,8,{amount}")),
+                Err(RecordError::MalformedAmount),
+                "{amount}"
+            );
+        }
     }
 }

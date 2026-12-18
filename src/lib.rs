@@ -155,47 +155,22 @@ mod tests {
     }
 
     #[test]
-    fn rows_lost_to_a_quote_are_reported() {
-        let reason = "row has a line break in it, possibly from an unclosed quote";
-        for (input, accounts, report) in [
-            // A dispute ignores its amount, so nothing else would notice.
-            (
-                "type,client,tx,amount\ndeposit,1,1,5\ndispute,1,1,\"\ndeposit,2,2,7\n",
-                "1,5,0,5,false\n",
-                format!("skipped 1 of 2 rows\n  row 2: {reason}"),
-            ),
-            // The same in a column the engine does not know. The quote is
-            // closed two rows later, after which reading goes on as usual.
-            (
-                "type,client,tx,amount,note\ndeposit,1,1,5,\"a\r\ndeposit,2,2,7,b\"\r\n\
-                 deposit,3,3,9,c\r\n",
-                "3,9,0,9,false\n",
-                format!("skipped 1 of 2 rows\n  row 1: {reason}"),
-            ),
-        ] {
-            let (output, summary) = run_text(input);
-            let expected = format!("client,available,held,total,locked\n{accounts}");
-            assert_eq!(output, expected, "{input:?}");
-            assert_eq!(summary.to_string(), report, "{input:?}");
-        }
-    }
-
-    #[test]
-    fn a_line_break_in_the_header_stops_the_run() {
-        for input in [
-            "type,client,tx,amount,\"note\ndeposit,1,1,5,x\n",
-            // Line breaks only at the edges, where trimming would remove them.
-            "type,client,tx,amount,\"\ndeposit,1,1,5\n",
-            "type,client,tx,\"amount\n\"\ndeposit,1,1,5\n",
-        ] {
-            let mut output = Vec::new();
-            let result = run(input.as_bytes(), &mut output);
-            assert!(
-                matches!(result, Err(RunError::HeaderLineBreak)),
-                "{input:?}"
-            );
-            assert!(output.is_empty());
-        }
+    fn an_unclosed_quote_affects_only_its_own_row() {
+        let (output, summary) = run_text(
+            "type,client,tx,amount\n\
+             deposit,1,1,5\n\
+             \"deposit,1,2,6\n\
+             dispute,1,1,\"\n\
+             deposit,2,3,7\n",
+        );
+        assert_eq!(
+            output,
+            "client,available,held,total,locked\n1,0,5,5,false\n2,7,0,7,false\n"
+        );
+        assert_eq!(
+            summary.to_string(),
+            "skipped 1 of 4 rows\n  row 2: unknown transaction type \"\\\"deposit\""
+        );
     }
 
     #[test]

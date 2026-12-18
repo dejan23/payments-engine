@@ -5,16 +5,16 @@ use crate::transaction::TxId;
 /// Why a CSV row could not be turned into a transaction.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum RecordError {
-    /// Not valid UTF-8, or a field that is missing or has the wrong type.
+    /// Not valid UTF-8, or a field that is missing.
     #[error("{0}")]
     Unreadable(String),
-    #[error("row has a line break in it, possibly from an unclosed quote")]
-    LineBreak,
     #[error("row has more fields than the header")]
     TooManyFields,
     /// Printed with special characters escaped, since it can be any text.
     #[error("unknown transaction type {0:?}")]
     UnknownType(String),
+    #[error("{column} {value:?} is not a valid ID")]
+    InvalidId { column: &'static str, value: String },
     #[error("deposits and withdrawals need an amount")]
     MissingAmount,
     #[error("amount is not a plain decimal number")]
@@ -55,8 +55,6 @@ pub enum LedgerError {
 pub enum RunError {
     #[error("cannot read input: {0}")]
     Read(#[source] csv::Error),
-    #[error("the header row has a line break in it, possibly from an unclosed quote")]
-    HeaderLineBreak,
     #[error("the header row has no {0:?} column")]
     MissingColumn(&'static str),
     #[error("the header row has more than one {0:?} column")]

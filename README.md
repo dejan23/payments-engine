@@ -68,8 +68,7 @@ Where the task left room, I picked what a bank would most likely want.
 - Amounts must be greater than zero, written with digits and an optional
   decimal point, with at most four decimal places. `2.50000` is fine because
   the extra digits are zeros, while `2.50001`, `-1`, `+1` and `1e3` are not.
-  IDs are read by the `csv` crate, which is less strict: `+1` is 1 and `0x10`
-  is 16.
+  IDs are just as strict: digits only, so `+1` and `0x10` are refused.
 - Balances are printed without trailing zeros, so `1.5` and not `1.5000`.
 - Dispute, resolve and chargeback rows may leave the amount empty. They may also
   end before it when `amount` is the last column. If an amount is given there,
@@ -116,18 +115,15 @@ skipped 2 of 6 rows
   row 5: no deposit with id 40
 ```
 
-Quotes follow the usual CSV rules, so a quote that is never closed turns the
-rest of the file into one field. The rows inside it are lost, and the whole
-field is held in memory. No transaction needs a line break, so a row that
-contains one is refused and counted as skipped instead of losing the others
-silently. A server reading from strangers should also limit the length of a row.
-Text right after a closing quote is joined to the field, so `"5"0` is read as
-50.
+Every line is one row, whatever quotes it contains. With the usual CSV quoting, a
+quote that is never closed would swallow the rows after it, and no field here
+needs quoting. A pair of quotes around a whole field is removed, so `"5"` is 5,
+while `"5` and `"5"0` are malformed. The cost is that an extra column, such as a
+note, cannot contain a comma or a line break, even in quotes.
 
 Failing to open or read the input ends the run with a message and no output. So
-does a header that is missing one of the four columns, names one twice or
-contains a line break, since no row could be read correctly. Other columns are
-ignored. Accounts are only written after the whole input has been read, so a
+does a header that is missing one of the four columns or names one twice, since
+no row could be read correctly. Other columns are ignored. Accounts are only written after the whole input has been read, so a
 failed read never prints a partial result.
 
 There is no `unsafe` code and no `unwrap` or `expect` outside tests. All
@@ -137,17 +133,9 @@ any balance or dispute state changes.
 ## Efficiency
 
 Rows are read and applied one at a time, so the file is never loaded as a whole.
-Memory is O(c + d + w + r):
-
-- c is the number of clients, at most 65,536;
-- d is the number of accepted deposits, all kept because any of them can be
-  disputed later;
-- w is the number of applied withdrawals, of which only the IDs are kept;
-- r is the size of the largest row, since one row is held at a time.
-
-In practice d decides. With files of 1 to 10 million deposits, peak memory came
-to between 60 and 120 bytes per deposit, highest just after the hash table had
-to grow. A withdrawal took between 12 and 25 bytes.
+What stays in memory is one account per client, every accepted deposit, because
+any of them can be disputed later, and the IDs of applied withdrawals. Deposits
+take the most, between 60 and 120 bytes each.
 
 On an Apple M1 Pro, a release build takes about 3.7 seconds and 430 MB of memory
 for ten million rows (312 MB), a little over half of them deposits. `Cargo.toml`
@@ -157,13 +145,7 @@ but not worth the extra code here. [BENCHMARKS.md](BENCHMARKS.md) has the
 comparison.
 
 Deposits using most of the `u32` ID range would not fit in memory on an ordinary
-machine. They could go into a file indexed by transaction ID, so the ID itself
-takes no space. Packed by hand, a record needs 11 bytes: 8 for the amount in
-ten-thousandths, 2 for the client and 1 for the state. A plain Rust struct would
-be padded to 16. Unwritten parts of such a file read as zeros, so state 0 can
-mean that an ID is unused, and another state can mark a withdrawal. The full
-range is about 47 GB, and the amount limit would have to drop to about 900
-trillion to fit in 8 bytes.
+machine. I would then keep them on disk, indexed by transaction ID.
 
 ## Many concurrent TCP streams
 

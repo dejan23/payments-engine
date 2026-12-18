@@ -8,7 +8,7 @@ found in the git history at the commit given.
 | --- | --- | --- |
 | Trim every row | `5178338` | One thread. The CSV reader trims and copies every row. |
 | Trim padded rows | `c56f7f4` | One thread. Only rows that have padding are trimmed. |
-| **Current** | latest | The same, and it also checks withdrawal IDs and line breaks inside quotes. |
+| **Current** | latest | The same, and it also checks withdrawal IDs and reads IDs and quotes more strictly. |
 | Shared ledger | `09e9cf4` | One thread parses, two workers apply the rows of their own clients. |
 | Fully parallel | `4fbaf08` | Several threads parse chunks of the file, several apply. |
 
@@ -41,7 +41,7 @@ found in the git history at the commit given.
 With 100,000 rows every version finishes in 0.07 s or less.
 
 The comparison slightly favours the older versions, because none of them does
-the two newer checks.
+the newer checks.
 
 ## Summary
 
@@ -61,14 +61,9 @@ the two newer checks.
 ## Why the parallel version was removed
 
 Under four seconds for ten million rows is enough here, and the parallel version
-cost about 300 more lines, tests included, that are hard to review. It also had
-two limits the current version does not have:
-
-- It cut the file at line breaks, including one inside a quoted field. The rest
-  of that field was then read as a row of its own, which could change a balance.
-- Workers did not see each other's deposits, so a deposit ID used by two clients
-  could be accepted twice. The shared ledger has this limit too, but not the
-  first one.
+cost about 300 more lines, tests included, that are hard to review. Its workers
+also did not see each other's deposits, so a deposit ID used by two clients could
+be accepted twice. The shared ledger has the same limit.
 
 It would be worth another look for much larger files or a fixed deadline. The
 engine would not have to change, only the way rows reach it.

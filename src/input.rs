@@ -21,13 +21,13 @@ impl<R: Read> TransactionReader<R> {
         let mut reader = csv::ReaderBuilder::new()
             // Dispute rows may leave out the trailing amount column.
             .flexible(true)
+            // With CSV quoting on, a quote that is never closed would swallow
+            // the rows after it. No field here needs one, so `clean` just
+            // removes the quotes around a field.
+            .quoting(false)
             .from_reader(input);
         let mut headers = reader.headers().map_err(RunError::Read)?.clone();
-        // Checked first, because trimming would remove a break at the edge.
-        if has_line_break(&headers) {
-            return Err(RunError::HeaderLineBreak);
-        }
-        headers.trim();
+        clean(&mut headers);
         check_columns(&headers)?;
         Ok(Self {
             reader,
@@ -37,13 +37,7 @@ impl<R: Read> TransactionReader<R> {
     }
 
     fn parse(&mut self) -> Result<Transaction, RecordError> {
-        if has_line_break(&self.record) {
-            return Err(RecordError::LineBreak);
-        }
-        // Trimming copies the whole row, so only do it when there is padding.
-        if self.record.iter().any(|field| field.trim() != field) {
-            self.record.trim();
-        }
+        clean(&mut self.record);
         if self.record.len() > self.headers.len() {
             return Err(RecordError::TooManyFields);
         }
@@ -87,14 +81,20 @@ fn check_columns(headers: &StringRecord) -> Result<(), RunError> {
     Ok(())
 }
 
-/// Only a quoted field can contain a line break. No transaction needs one, and
-/// an unclosed quote pulls the rows after it into the field, so accepting it
-/// could lose those rows without a word.
-fn has_line_break(record: &StringRecord) -> bool {
-    record
-        .as_slice()
-        .bytes()
-        .any(|byte| matches!(byte, b'\n' | b'\r'))
+/// Removes padding and quotes around every field.
+fn clean(record: &mut StringRecord) {
+    // Cleaning copies the whole row, so only do it when there is a need.
+    if record.iter().any(|field| clean_field(field) != field) {
+        *record = record.iter().map(clean_field).collect();
+    }
+}
+
+fn clean_field(field: &str) -> &str {
+    let field = field.trim();
+    field
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .map_or(field, str::trim)
 }
 
 /// The cause of a row error without the position the CSV crate adds, because
