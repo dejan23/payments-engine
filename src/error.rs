@@ -5,6 +5,9 @@ use crate::transaction::TxId;
 /// Why a CSV row could not be turned into a [`Transaction`](crate::Transaction).
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum RecordError {
+    /// Not valid UTF-8, or a field that is missing or has the wrong type.
+    #[error("{0}")]
+    Unreadable(String),
     #[error("row has more fields than the header")]
     TooManyFields,
     #[error("deposits and withdrawals need an amount")]

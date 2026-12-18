@@ -20,14 +20,6 @@ fn run_file(path: &Path) -> Output {
     engine().arg(path).output().expect("binary should start")
 }
 
-fn run_threaded(path: &Path) -> Output {
-    engine()
-        .args(["--threads", "4"])
-        .arg(path)
-        .output()
-        .expect("binary should start")
-}
-
 fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).expect("stdout should be UTF-8")
 }
@@ -149,41 +141,6 @@ fn duplicate_deposit_ids_are_ignored() {
 }
 
 #[test]
-fn several_threads_give_the_same_result() {
-    for entry in fs::read_dir(fixture("")).expect("fixtures should be readable") {
-        let path = entry.expect("fixture should be readable").path();
-        // These two differ, as the next test shows.
-        if path.ends_with("duplicate_deposit.csv") || path.ends_with("client_mismatch.csv") {
-            continue;
-        }
-        assert_eq!(run_file(&path), run_threaded(&path), "{}", path.display());
-    }
-}
-
-/// Workers do not see each other's deposits, so a deposit ID shared by clients
-/// on two workers is treated as two deposits.
-#[test]
-fn several_threads_miss_ids_shared_between_clients() {
-    let output = run_threaded(&fixture("duplicate_deposit.csv"));
-    assert_eq!(
-        stdout(&output),
-        format!("{HEADER}1,0,15,15,false\n2,10,0,10,false\n")
-    );
-
-    // Here the accounts are right and only the reported reason differs.
-    let single = run_file(&fixture("client_mismatch.csv"));
-    let threaded = run_threaded(&fixture("client_mismatch.csv"));
-    assert_eq!(stdout(&single), stdout(&threaded));
-    assert_eq!(
-        stderr(&single).replace(
-            "deposit 1 belongs to another client",
-            "no deposit with id 1"
-        ),
-        stderr(&threaded)
-    );
-}
-
-#[test]
 fn header_only_input_gives_header_only_output() {
     let output = assert_accounts("header_only.csv", &[]);
     assert_eq!(stderr(&output), "");
@@ -230,21 +187,6 @@ fn extra_argument_is_a_usage_error() {
         .arg(fixture("resolve.csv"))
         .output()
         .expect("binary should start");
-    assert_failure(&output, 2, "usage:");
-}
-
-#[test]
-fn a_bad_thread_count_is_a_usage_error() {
-    let file = fixture("basic.csv");
-    for threads in ["0", "65", "-1", "two", ""] {
-        let output = engine()
-            .args(["--threads", threads])
-            .arg(&file)
-            .output()
-            .expect("binary should start");
-        assert_failure(&output, 2, "usage:");
-    }
-    let output = engine().arg("--threads").output().expect("binary starts");
     assert_failure(&output, 2, "usage:");
 }
 

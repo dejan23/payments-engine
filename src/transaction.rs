@@ -86,6 +86,7 @@ pub enum Transaction {
 }
 
 impl Transaction {
+    /// The client who sent this transaction.
     pub fn client(&self) -> ClientId {
         match *self {
             Self::Deposit { client, .. }
