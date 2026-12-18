@@ -19,9 +19,9 @@ client,available,held,total,locked
 ```
 
 Anything meant for a person goes to stderr. The exit code is 0 when the file
-was processed, 1 when the input could not be read, its header is missing a
-column or the output could not be written, and 2 when the number of arguments
-is wrong.
+was processed and 2 when the number of arguments is wrong. It is 1 when the
+input could not be read, its header misses or repeats a required column, or the
+output could not be written.
 
 ## Layout
 
@@ -45,10 +45,14 @@ Where the task left room, I picked what a bank would most likely want.
   withdrawal would mean holding money that has already left.
 - A deposit can be disputed after the money was spent. Available then goes
   negative, and a chargeback leaves a negative total. That is the debt the
-  client owes, and hiding it would be worse than showing it.
-- A locked account refuses deposits and withdrawals. Disputes, resolves and
-  chargebacks on its earlier deposits still go through, because those are
-  driven by the other side and do not stop when we freeze the account.
+  client owes, and hiding it would be worse than showing it. While the account
+  is open, later deposits pay off the debt first: with -8 available, a deposit
+  of 10 leaves 2 to withdraw.
+- A locked account refuses deposits and withdrawals, so no money moves on the
+  client's request until someone has looked at it. Disputes, resolves and
+  chargebacks on its earlier deposits still go through. They are driven by the
+  other side and do not stop when we freeze the account, so refusing them would
+  only make the balance wrong.
 - A dispute, resolve or chargeback must name the client who made the deposit.
   If the client does not match, the row is ignored.
 - A resolved deposit can be disputed again. A second dispute on a deposit that
@@ -66,9 +70,9 @@ Where the task left room, I picked what a bank would most likely want.
   the extra digits are zeros, while `2.50001`, `-1`, `+1` and `1e3` are not.
 - Dispute, resolve and chargeback rows may leave the amount empty or leave the
   column out. If an amount is given there, it is ignored.
-- The first row is the header and must name all four columns. Columns are
-  matched by name, so their order does not matter. Names and types are
-  lowercase.
+- The first row is the header and must name each of the four columns once.
+  Columns are matched by name, so their order does not matter. Names and types
+  are lowercase.
 - A single amount and every balance is limited to 10^18 in either direction.
   A row that would go past that is refused.
 
@@ -113,9 +117,11 @@ rest of the file into one field. The rows inside it are lost, and the whole
 field is held in memory. A server reading from strangers should limit the length
 of a row.
 
-Failing to open or read the input, or a header without the expected columns,
-ends the run with a message and no output. Accounts are only written after the
-whole input has been read, so a failed read never prints a partial result.
+Failing to open or read the input ends the run with a message and no output. So
+does a header that is missing one of the four columns or names one twice, since
+no row could be read correctly. Other columns are ignored. Accounts are only
+written after the whole input has been read, so a failed read never prints a
+partial result.
 
 There is no `unsafe` code and no `unwrap` or `expect` outside tests. All
 arithmetic is checked, and an operation that would overflow is refused before
@@ -124,73 +130,46 @@ any balance or dispute state changes.
 ## Efficiency
 
 Rows are read and applied one at a time, so the file is never loaded as a whole.
-Memory depends on two maps:
+Memory is O(c + d + r):
 
-- accounts, at most 65,536 small entries;
-- deposits, one entry each, kept for the whole run because any deposit can be
-  disputed later. They take roughly 60 to 120 bytes each, depending on how
-  recently the hash table had to grow.
+- c is the number of clients, at most 65,536;
+- d is the number of accepted deposits, all kept because any of them can be
+  disputed later;
+- r is the size of the largest row, since one row is held at a time.
+
+In practice d decides. With files of 1 to 10 million deposits, peak memory came
+to between 60 and 120 bytes per deposit, highest just after the hash table had
+to grow.
 
 On an Apple M1 Pro, a release build takes about 3 seconds and 430 MB of memory
 for ten million rows (312 MB), a little over half of them deposits. `Cargo.toml`
 turns on optimisation for plain `cargo run` as well, which would otherwise be
-about eight times slower.
+about eight times slower. Multithreaded versions were up to five times as fast,
+but not worth the extra code here. [BENCHMARKS.md](BENCHMARKS.md) has the
+comparison.
 
-I also built and measured multithreaded versions. The fastest was almost five
-times as fast, but I chose the simpler code. [BENCHMARKS.md](BENCHMARKS.md) has
-the comparison.
+Deposits using most of the `u32` ID range would not fit in memory on an ordinary
+machine. They could go into a file indexed by transaction ID, so the ID itself
+takes no space. Packed by hand, a record needs 11 bytes: 8 for the amount in
+ten-thousandths, 2 for the client and 1 for the state. A plain Rust struct would
+be padded to 16. Unwritten parts of such a file read as zeros, so state 0 can
+mean that an ID is unused. The full range is about 47 GB, and the amount limit
+would have to drop to about 900 trillion to fit in 8 bytes.
 
 ## Many concurrent TCP streams
 
-The program handles one file on one thread, which is the simplest thing that
-does the job. `run` takes any `Read`, so a TCP stream with its own ledger would
-already work.
+`run` takes any `Read`, so a TCP stream with its own ledger would already work.
 
 For thousands of streams feeding one ledger, I would not put a lock around the
 engine. I would split the clients over a few worker threads, each with its own
 `Engine`, and send every parsed transaction to the worker of its client through
 a bounded channel. This works without sharing balances, because a dispute only
 ever concerns a deposit of the client who sends it. A full channel makes its
-streams wait, so a fast sender cannot fill the memory.
+streams wait, so a fast sender cannot fill the memory. If most connections are
+idle, a thread for each is a waste, so I would read the sockets with an async
+runtime and close the ones that stay silent too long.
 
 Two things would need a decision first. Rows on different streams have no fixed
 order, so a dispute could arrive before its deposit unless each client keeps to
 one stream. And a deposit ID used by two clients would go unnoticed, because
 their workers do not see each other's deposits.
-
-## Questions and answers
-
-**Why remove a faster multithreaded version?**
-It was correct for valid input, but it added about 300 lines that are hard to
-review, to save two seconds on ten million rows. I would bring it back if files
-were much larger or had to be processed within a deadline. Splitting by client
-means the engine itself would not have to change.
-
-**How would you store billions of deposits?**
-With a smaller record and not in a hash map. An amount fits in 8 bytes as a
-whole number of ten-thousandths if the limit comes down to about 900 trillion.
-With 2 bytes for the client and 1 for the state, that is 11 bytes per deposit.
-Transaction IDs are `u32`, so the ID can be the position in a file and needs no
-space of its own. The full range would take about 47 GB on disk, and the
-operating system would keep the parts in use in memory.
-
-**Why does a frozen account refuse deposits but accept disputes?**
-A freeze stops the client from moving money until someone has looked at the
-account. Disputes come from the other side, and refusing them would not make
-them go away. The balance would only stop matching what the client owes. A bank
-that wants deposits to pay off a debt could allow them by removing one check in
-`Account::deposit`.
-
-**What would change for 10,000 connections that are mostly idle?**
-A thread per connection would mostly wait and cost memory. I would read the
-sockets with an async runtime such as Tokio and keep the engines on a few
-ordinary threads, since their work is pure computation. Idle connections would
-also need a timeout.
-
-**If available is negative and the client deposits more, how much can they
-withdraw?**
-Only what is left above zero. With -8 available, a deposit of 10 leaves 2 to
-withdraw. `Account::withdraw` decides this by comparing the amount with
-available, so the debt is paid off first without a special case. This applies
-while the dispute is open. After a chargeback the account is locked and takes no
-deposits.

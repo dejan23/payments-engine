@@ -212,6 +212,17 @@ fn a_missing_header_fails_without_output() {
 }
 
 #[test]
+fn a_repeated_column_fails_without_output() {
+    let input = b"type, client, tx, amount, client \ndeposit,1,1,5,1\n";
+    let output = run_file(&temp_input("repeated_column.csv", input));
+    assert_failure(
+        &output,
+        1,
+        "the header row has more than one \"client\" column",
+    );
+}
+
+#[test]
 fn a_closed_stderr_does_not_crash_the_run() {
     let mut child = engine()
         // Enough skipped rows to have something to report.

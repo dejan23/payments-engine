@@ -46,10 +46,23 @@ With 100,000 rows every version finishes in 0.06 s or less.
   sooner because they keep several cores busy at once.
 - **Best gain for the effort:** trimming only padded rows. A few lines cut the
   time in half without any threads.
-- **Why the current version stayed:** three seconds for ten million rows is
-  enough here. The parallel version needed about 300 more lines, could miss a
-  deposit ID shared by two clients, and could misread a quoted field with a line
-  break in it.
+- **Accounts:** every version gave the same balances on these files. That does
+  not hold for every input, as the next section shows.
+
+## Why the parallel version was removed
+
+Three seconds for ten million rows is enough here, and the parallel version cost
+about 300 more lines, tests included, that are hard to review. It also had two
+limits the current version does not have:
+
+- It cut the file at line breaks, including one inside a quoted field. The rest
+  of that field was then read as a row of its own, which could change a balance.
+- Workers did not see each other's deposits, so a deposit ID used by two clients
+  could be accepted twice. The shared ledger has this limit too, but not the
+  first one.
+
+It would be worth another look for much larger files or a fixed deadline. The
+engine would not have to change, only the way rows reach it.
 
 ## How it was measured
 
@@ -60,5 +73,4 @@ CPU time divided by time.
 
 The files are random: about 55% deposits, 38% withdrawals and 7% disputes,
 resolves and chargebacks, over 65,536 clients and without padding. Commit
-`4fbaf08` has the generator in `examples/generate.rs`. All versions gave the
-same accounts for every file.
+`4fbaf08` has the generator in `examples/generate.rs`.

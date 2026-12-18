@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     // `run` flushes the output itself, so a failed write is reported here too.
     match run(input, BufWriter::new(io::stdout().lock())) {
         Ok(summary) => {
-            if summary.skipped > 0 {
+            if summary.skipped() > 0 {
                 print_error(&summary.to_string());
             }
             ExitCode::SUCCESS

@@ -16,7 +16,7 @@ pub struct TransactionReader<R> {
 }
 
 impl<R: Read> TransactionReader<R> {
-    /// Reads the header row and fails if a column is missing.
+    /// Reads the header row and fails unless it names every column once.
     pub fn new(input: R) -> Result<Self, RunError> {
         let mut reader = csv::ReaderBuilder::new()
             .trim(csv::Trim::Headers)
@@ -63,15 +63,18 @@ impl<R: Read> Iterator for TransactionReader<R> {
     }
 }
 
-/// Fails on a missing or misspelled header, which would otherwise make every
-/// row look malformed. An empty file has no header and no rows, and is fine.
+/// Fails on a missing, misspelled or repeated column, which would otherwise make
+/// every row look malformed. Other columns are ignored. An empty file has no
+/// header and no rows, and is fine.
 fn check_columns(headers: &StringRecord) -> Result<(), RunError> {
     if headers.is_empty() {
         return Ok(());
     }
     for column in COLUMNS {
-        if !headers.iter().any(|header| header == column) {
-            return Err(RunError::MissingColumn(column));
+        match headers.iter().filter(|header| *header == column).count() {
+            0 => return Err(RunError::MissingColumn(column)),
+            1 => {}
+            _ => return Err(RunError::DuplicateColumn(column)),
         }
     }
     Ok(())

@@ -52,6 +52,8 @@ pub enum RunError {
     Read(#[source] csv::Error),
     #[error("the header row has no {0:?} column")]
     MissingColumn(&'static str),
+    #[error("the header row has more than one {0:?} column")]
+    DuplicateColumn(&'static str),
     #[error("cannot write output: {0}")]
     Write(#[source] csv::Error),
 }

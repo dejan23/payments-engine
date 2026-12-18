@@ -52,7 +52,7 @@ mod tests {
     fn writes_the_header_even_without_accounts() {
         let (output, summary) = run_text("");
         assert_eq!(output, "client,available,held,total,locked\n");
-        assert_eq!((summary.applied, summary.skipped), (0, 0));
+        assert_eq!((summary.applied(), summary.skipped()), (0, 0));
     }
 
     #[test]
@@ -86,7 +86,7 @@ mod tests {
             String::from_utf8(output).unwrap(),
             "client,available,held,total,locked\n1,7,0,7,false\n"
         );
-        assert_eq!((summary.applied, summary.skipped), (2, 1));
+        assert_eq!((summary.applied(), summary.skipped()), (2, 1));
     }
 
     #[test]
@@ -138,6 +138,32 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_required_column_stops_the_run() {
+        for (header, column) in [
+            ("type,type,client,tx,amount", "type"),
+            ("type,client,tx,amount,client", "client"),
+            ("type,client,tx, tx ,amount", "tx"),
+            ("type, amount,client,tx,\tamount ", "amount"),
+        ] {
+            let mut output = Vec::new();
+            match run(header.as_bytes(), &mut output) {
+                Err(RunError::DuplicateColumn(duplicate)) => assert_eq!(duplicate, column),
+                other => panic!("{header:?}: {other:?}"),
+            }
+            assert!(output.is_empty());
+        }
+    }
+
+    #[test]
+    fn unknown_columns_may_repeat() {
+        let (output, _) = run_text("note,type,client,tx,amount,note\nx,deposit,2,1,5,y\n");
+        assert_eq!(
+            output,
+            "client,available,held,total,locked\n2,5,0,5,false\n"
+        );
+    }
+
+    #[test]
     fn columns_are_matched_by_name() {
         let (output, _) = run_text("amount,tx,note,client,type\n5,1,x,2,deposit\n");
         assert_eq!(
@@ -164,7 +190,7 @@ mod tests {
         ] {
             let (output, summary) = run_text(input);
             assert_eq!(output, expected, "{input:?}");
-            assert_eq!(summary.skipped, 0, "{input:?}");
+            assert_eq!(summary.skipped(), 0, "{input:?}");
         }
     }
 
