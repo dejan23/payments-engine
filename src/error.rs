@@ -2,7 +2,7 @@ use thiserror::Error;
 
 use crate::transaction::TxId;
 
-/// Why a CSV row could not be turned into a [`Transaction`](crate::Transaction).
+/// Why a CSV row could not be turned into a transaction.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum RecordError {
     /// Not valid UTF-8, or a field that is missing or has the wrong type.

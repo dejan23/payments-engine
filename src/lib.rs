@@ -1,31 +1,21 @@
 //! A small payments engine: it reads a CSV of transactions, keeps one account
 //! per client and writes the final balances as CSV.
-//!
-//! [`run`] does all of that for one input on one thread, and is what the
-//! binary uses. [`SharedLedger`] and [`serve`] are for a server that gets many
-//! inputs at once.
 
 mod account;
 mod engine;
 mod error;
 mod input;
 mod output;
-mod server;
-mod shared_ledger;
 mod summary;
 mod transaction;
 
 use std::io::{Read, Write};
 
-pub use account::Account;
-pub use engine::Engine;
-pub use error::{LedgerError, RecordError, RunError};
-pub use server::serve;
-pub use shared_ledger::SharedLedger;
+pub use error::RunError;
 pub use summary::Summary;
-pub use transaction::{Amount, ClientId, Transaction, TxId};
 
-use input::{Row, Rows};
+use engine::Engine;
+use input::TransactionReader;
 
 /// Reads transactions from `input` one row at a time, then writes every
 /// account to `output` ordered by client.
@@ -37,14 +27,10 @@ pub fn run<R: Read, W: Write>(input: R, output: W) -> Result<Summary, RunError> 
     let mut engine = Engine::new();
     let mut summary = Summary::default();
 
-    for row in Rows::new(input)? {
-        let Row {
-            number,
-            transaction,
-        } = row?;
-        match transaction {
-            Ok(transaction) => summary.add(number, engine.apply(transaction)),
-            Err(error) => summary.add(number, Err(error)),
+    for (row, transaction) in (1..).zip(TransactionReader::new(input)?) {
+        match transaction? {
+            Ok(transaction) => summary.add(row, engine.apply(transaction)),
+            Err(error) => summary.add(row, Err(error)),
         }
     }
 

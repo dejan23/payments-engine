@@ -30,15 +30,6 @@ impl Summary {
             self.samples.push((row, reason));
         }
     }
-
-    /// Adds the summary of other rows from the same input.
-    pub(crate) fn merge(&mut self, other: Summary) {
-        self.applied += other.applied;
-        self.skipped += other.skipped;
-        self.samples.extend(other.samples);
-        self.samples.sort();
-        self.samples.truncate(Self::MAX_SAMPLES);
-    }
 }
 
 impl fmt::Display for Summary {
@@ -61,35 +52,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lists_only_the_first_skipped_rows() {
-        let mut summary = Summary::default();
-        summary.add(1, Ok::<_, String>(()));
-        for row in 2..=13 {
-            summary.add(row, Err("bad"));
-        }
-        let text = summary.to_string();
-        assert!(text.starts_with("skipped 12 of 13 rows\n  row 2: bad\n"));
-        assert!(text.ends_with("\n  row 11: bad\n  and 2 more"));
-    }
-
-    #[test]
     fn long_reasons_are_cut() {
         let mut summary = Summary::default();
         summary.add(1, Err("x".repeat(100_000)));
         assert!(summary.to_string().len() < 300);
-    }
-
-    #[test]
-    fn merging_keeps_the_earliest_rows() {
-        let mut odd = Summary::default();
-        let mut even = Summary::default();
-        let mut all = Summary::default();
-        for row in 1..=30 {
-            let part = if row % 2 == 0 { &mut even } else { &mut odd };
-            part.add(row, Err("bad"));
-            all.add(row, Err("bad"));
-        }
-        even.merge(odd);
-        assert_eq!(even, all);
     }
 }

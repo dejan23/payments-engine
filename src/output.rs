@@ -6,7 +6,7 @@ use crate::account::Account;
 use crate::transaction::ClientId;
 
 /// Writes one row per account, ordered by client.
-pub(crate) fn write_accounts<'a, W: Write>(
+pub fn write_accounts<'a, W: Write>(
     accounts: impl Iterator<Item = (ClientId, &'a Account)>,
     output: W,
 ) -> Result<(), csv::Error> {

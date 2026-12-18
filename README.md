@@ -23,29 +23,18 @@ was processed, 1 when the input could not be read, its header is missing a
 column or the output could not be written, and 2 when the number of arguments
 is wrong.
 
-## Where to start reading
-
-The program is these files, in this order:
+## Layout
 
 | File | What it holds |
 | --- | --- |
 | `src/main.rs` | Arguments, stdout, stderr and exit codes |
-| `src/lib.rs` | `run`, which takes rows through the engine and writes the accounts |
+| `src/lib.rs` | `run`, which takes every row through the engine and writes the accounts |
 | `src/engine.rs` | Accounts, stored deposits and the dispute rules |
 | `src/account.rs` | One client's balances and the operations allowed on them |
 | `src/transaction.rs` | `Amount`, the raw CSV row and the validated `Transaction` |
 | `src/input.rs`, `src/output.rs` | Reading transactions and writing accounts as CSV |
 | `src/summary.rs`, `src/error.rs` | The report of skipped rows, and the error types |
-
-The rest answers the question of many concurrent streams. The program does not
-use it:
-
-| File | What it holds |
-| --- | --- |
-| `src/shared_ledger.rs` | One ledger that many inputs can feed at the same time |
-| `src/server.rs` | Accepts TCP connections for a shared ledger |
-| `examples/` | A server to try, a load test, a threaded file run and a sample generator |
-| `scripts/bench.sh` | Writes [BENCHMARKS.md](BENCHMARKS.md) |
+| `tests/cli.rs` | Runs the program on the sample files in `tests/fixtures` |
 
 ## Assumptions
 
@@ -140,66 +129,26 @@ of the file. It depends on two maps:
   disputed later. They take roughly 80 to 120 bytes each, depending on how full
   the hash table is.
 
-Ten million rows (312 MB) take about 3 seconds and 430 MB of memory on an Apple
-M1 Pro. [BENCHMARKS.md](BENCHMARKS.md) has the details. A file that used most of
-the `u32` range for deposits would not fit in memory on an ordinary machine. The
-next step there would be a more compact deposit record or a store on disk.
-
-The program uses one thread because that is easier to follow and fast enough.
-`examples/threaded.rs` runs the same file through `SharedLedger` in a bit more
-than half the time.
+On an Apple M1 Pro, a release build takes about 3 seconds and 430 MB of memory
+for ten million rows (312 MB), a little over half of them deposits. A file that
+used most of the `u32` range for deposits would not fit in memory on an ordinary
+machine. The next step there would be a more compact deposit record or a store
+on disk.
 
 ## Many concurrent TCP streams
 
-`SharedLedger` splits the clients over worker threads that each own an `Engine`.
-Connections parse their own rows and send them to the worker of the client.
-This works without locks because a dispute only ever concerns a deposit of the
-client who sends it, so nothing is shared between workers.
+The program handles one file on one thread, which is the simplest thing that
+does the job. `run` takes any `Read`, so a TCP stream with its own ledger would
+already work.
 
-To try it, start the server, then send it files from other terminals. Enter
-prints the accounts:
+For thousands of streams feeding one ledger, I would not put a lock around the
+engine. I would split the clients over a few worker threads, each with its own
+`Engine`, and send every parsed transaction to the worker of its client through
+a bounded channel. This works without sharing balances, because a dispute only
+ever concerns a deposit of the client who sends it. A full channel makes its
+streams wait, so a fast sender cannot fill the memory.
 
-```
-cargo run --release --example server
-nc 127.0.0.1 4000 < transactions.csv
-```
-
-The load test keeps all its connections open at once, sends their rows in turns
-and checks the accounts against a plain run:
-
-```
-cargo run --release --example load -- 2000 1000
-```
-
-On an Apple M1 Pro, with the server and the test in one process, every run ended
-with the right accounts:
-
-| Connections | Rows in total | Time | Peak memory |
-| ---: | ---: | ---: | ---: |
-| 100 | 1 million | 0.06 s | 118 MB |
-| 1000 | 1 million | 0.11 s | 195 MB |
-| 2000 | 2 million | 0.24 s | 383 MB |
-| 4000 | 4 million | 0.50 s | 717 MB |
-
-Memory includes the rows the test itself prepares.
-
-What to know before using this for real:
-
-- **Order.** Rows of one connection stay in order. Between connections only
-  arrival counts, so a dispute can overtake its deposit if they come in on
-  different connections, and it is then ignored. A client should use one
-  connection at a time.
-- **Duplicate deposit IDs.** Workers do not see each other's deposits. If two
-  clients use the same ID, which the task rules out, both deposits can be
-  accepted. `run` refuses the second one.
-- **Busy workers.** Queues are bounded. When one is full, its connections stop
-  reading and TCP slows the senders down. One very busy client can therefore
-  hold up others on the same worker.
-- **Number of connections.** Each one has a thread, which keeps the code simple
-  and was fine for the thousands tested here. For many more, an async runtime
-  such as Tokio would suit the sockets better.
-- **Bursts.** The operating system drops connections that arrive faster than
-  they are accepted. On macOS the queue holds 128. The load test therefore
-  pauses briefly between connections, and a real client should retry.
-- **Not included.** There is no login, encryption, timeout for silent clients or
-  storage on disk. A restart loses everything.
+Two things would need a decision first. Rows on different streams have no fixed
+order, so a dispute could arrive before its deposit unless each client keeps to
+one stream. And a deposit ID used by two clients would go unnoticed, because
+their workers do not see each other's deposits.
