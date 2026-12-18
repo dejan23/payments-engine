@@ -58,7 +58,7 @@ impl Summary {
 /// only after all input was read, so just a failed write can leave it partial.
 pub fn run<R: Read, W: Write>(input: R, output: W) -> Result<Summary, RunError> {
     let mut reader = csv::ReaderBuilder::new()
-        .trim(csv::Trim::All)
+        .trim(csv::Trim::Headers)
         // Dispute rows may leave out the trailing amount column.
         .flexible(true)
         .from_reader(input);
@@ -80,6 +80,10 @@ pub fn run<R: Read, W: Write>(input: R, output: W) -> Result<Summary, RunError> 
             }
         }
 
+        // Trimming copies the whole row, so only do it when there is padding.
+        if record.iter().any(|field| field.trim().len() != field.len()) {
+            record.trim();
+        }
         if record.len() > headers.len() {
             summary.skip(row, &RecordError::TooManyFields);
             continue;

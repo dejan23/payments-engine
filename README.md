@@ -137,9 +137,9 @@ withdrawals and 7% disputes, resolves and chargebacks. On an Apple M1 Pro:
 
 | Rows | File size | Time | Rows per second | Peak memory |
 | ---: | ---: | ---: | ---: | ---: |
-| 100000 | 2.9 MB | 0.06 s | 1.7 million | 11 MB |
-| 1000000 | 30.2 MB | 0.53 s | 1.9 million | 64 MB |
-| 10000000 | 312.1 MB | 5.78 s | 1.7 million | 431 MB |
+| 100000 | 2.9 MB | 0.04 s | 2.5 million | 11 MB |
+| 1000000 | 30.2 MB | 0.29 s | 3.4 million | 65 MB |
+| 10000000 | 312.1 MB | 2.94 s | 3.4 million | 432 MB |
 
 The times are the median of the three runs. Memory follows the number of
 stored deposits, at roughly 80 to 120 bytes each depending on how full the
@@ -147,10 +147,9 @@ hash table is. A file that used most of the `u32` transaction ID range for
 deposits would not fit in memory on an ordinary machine. The next step there
 would be a more compact deposit record or a store on disk.
 
-A profile shows a large share of the time goes to the CSV reader's whitespace
-trimming, which copies each row. I kept it because it is the simplest correct
-way to accept padded input, and hand written field parsing did not seem worth
-the extra code here.
+Padded fields are accepted, but trimming a row means copying it. `run` checks
+for padding first and trims only the rows that have some. On the files above,
+which have none, that takes about half the time of trimming every row.
 
 ## Many concurrent streams
 
