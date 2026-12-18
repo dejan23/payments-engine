@@ -87,7 +87,7 @@ pub enum Transaction {
 
 /// One CSV row exactly as it appears in the input, before validation.
 #[derive(Debug, Deserialize)]
-pub struct RawRecord<'a> {
+pub(crate) struct RawRecord<'a> {
     #[serde(rename = "type")]
     kind: Kind,
     client: ClientId,
@@ -158,6 +158,9 @@ mod tests {
     fn accepts_up_to_four_decimal_places() {
         assert_eq!(amount("1"), Ok(decimal("1")));
         assert_eq!(amount("1.5"), Ok(decimal("1.5")));
+        assert_eq!(amount("1."), Ok(decimal("1")));
+        assert_eq!(amount(".5"), Ok(decimal("0.5")));
+        assert_eq!(amount("01.5"), Ok(decimal("1.5")));
         assert_eq!(amount("0.0001"), Ok(decimal("0.0001")));
         assert_eq!(amount("123456.7891"), Ok(decimal("123456.7891")));
     }

@@ -19,10 +19,10 @@ client,available,held,total,locked
 ```
 
 Anything meant for a person goes to stderr. Exit code 0 means the file was
-processed, 1 means the input could not be opened or read (or the output could
-not be written), and 2 means the wrong number of arguments. If the
-arguments or the input are at fault, stdout stays empty. A write that fails
-partway can leave partial output behind.
+processed, 1 means the input could not be opened or read, its header is
+missing a column, or the output could not be written, and 2 means the wrong
+number of arguments. If the arguments or the input are at fault, stdout stays
+empty. A write that fails partway can leave partial output behind.
 
 ## Layout
 
@@ -35,6 +35,8 @@ partway can leave partial output behind.
 | `src/engine.rs` | Accounts, stored deposits and the dispute rules |
 | `src/error.rs` | Error types |
 | `tests/cli.rs` | End-to-end tests against `tests/fixtures/*.csv` |
+| `examples/generate.rs` | Generator for large sample files |
+| `scripts/bench.sh` | Time and memory benchmark |
 
 ## Assumptions
 
@@ -59,13 +61,15 @@ Where the task left room, I picked what a bank would most likely want.
   the sake of an input error the task says will not happen.
 - A deposit or withdrawal row creates the account for its client even when
   the row is then refused, so a failed withdrawal for a new client shows up
-  as an account with zero balances. Dispute rows never create accounts.
+  as an account with zero balances. Dispute rows never create accounts, and
+  neither do malformed rows, such as a deposit with a negative amount.
 - Amounts must be greater than zero, written with digits and an optional
   decimal point, with at most four decimal places. `2.50000` is fine because
   the extra digits are zeros, while `2.50001`, `-1`, `+1` and `1e3` are not.
 - Dispute, resolve and chargeback rows may leave the amount empty or leave the
   column out. If an amount is given there, it is ignored.
-- The first row is the header. Columns are matched by name, and types are
+- The first row is the header and must name all four columns. Columns are
+  matched by name, so their order does not matter. Names and types are
   lowercase.
 - A single amount and every balance is limited to 10^18 in either direction.
   A row that would go past that is refused.
@@ -96,18 +100,22 @@ codes. Run them with `cargo test`.
 
 A row that is malformed or refused is skipped and the run continues, since
 one bad row from a partner should not hide every other client's balance.
-stderr gets a count of skipped rows and the reasons for the first ten, so a
-file with millions of bad rows cannot flood it:
+stderr gets a count of skipped rows and a short reason for the first ten, so a
+file with millions of bad rows cannot flood it. Row 1 is the first row after
+the header, and blank lines are not counted:
 
 ```
 skipped 2 of 6 rows
-  line 4: insufficient available funds
-  line 6: no deposit with id 40
+  row 3: insufficient available funds
+  row 5: no deposit with id 40
 ```
 
-Failing to open or read the input ends the run with a message and no output.
-Accounts are only written after the whole input has been read, so a failed
-read never prints a partial result.
+Quotes follow the usual CSV rules, so a quote that is never closed turns the
+rest of the file into one field, and the rows inside it are lost with it.
+
+Failing to open or read the input, or a header without the expected columns,
+ends the run with a message and no output. Accounts are only written after the
+whole input has been read, so a failed read never prints a partial result.
 
 There is no `unsafe` code and no `unwrap` or `expect` outside tests. All
 arithmetic is checked, and an operation that would overflow is refused before
@@ -122,14 +130,22 @@ size of the file. It depends on two maps:
 - deposits, one entry each, kept for the whole run because any deposit can be
   disputed later.
 
-I ran a release build on a generated file of 10 million rows (317 MB, 5.5
-million deposits, 3.8 million withdrawals, the rest disputes, resolves and
-chargebacks, spread over 65,536 clients) on an Apple M1 Pro. Three runs took
-between 5.9 and 6.3 seconds and peaked at about 431 MB of memory. That is
-close to 80 bytes per stored deposit, so a file that used most of the `u32`
-transaction ID range for deposits would not fit in memory on an ordinary
-machine. The next step there would be a more compact deposit record or a
-store on disk.
+`scripts/bench.sh` generates sample files in `samples/` (not committed) and
+runs a release build on each one three times, then prints this table. Pass row
+counts to choose other sizes. The files are random but reproducible: about 55% deposits, 38%
+withdrawals and 7% disputes, resolves and chargebacks. On an Apple M1 Pro:
+
+| Rows | File size | Time | Rows per second | Peak memory |
+| ---: | ---: | ---: | ---: | ---: |
+| 100000 | 2.9 MB | 0.06 s | 1.7 million | 11 MB |
+| 1000000 | 30.2 MB | 0.53 s | 1.9 million | 64 MB |
+| 10000000 | 312.1 MB | 5.78 s | 1.7 million | 431 MB |
+
+The times are the median of the three runs. Memory follows the number of
+stored deposits, at roughly 80 to 120 bytes each depending on how full the
+hash table is. A file that used most of the `u32` transaction ID range for
+deposits would not fit in memory on an ordinary machine. The next step there
+would be a more compact deposit record or a store on disk.
 
 A profile shows a large share of the time goes to the CSV reader's whitespace
 trimming, which copies each row. I kept it because it is the simplest correct

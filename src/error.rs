@@ -47,6 +47,8 @@ pub enum LedgerError {
 pub enum RunError {
     #[error("cannot read input: {0}")]
     Read(#[source] csv::Error),
+    #[error("the header row has no {0:?} column")]
+    MissingColumn(&'static str),
     #[error("cannot write output: {0}")]
     Write(#[source] csv::Error),
 }

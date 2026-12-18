@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 const HEADER: &str = "client,available,held,total,locked\n";
 
@@ -60,7 +60,7 @@ fn deposits_and_withdrawals() {
             "7,4.75,0,4.75,false",
         ],
     );
-    assert!(stderr(&output).contains("line 6: insufficient available funds"));
+    assert!(stderr(&output).contains("row 5: insufficient available funds"));
 }
 
 #[test]
@@ -116,10 +116,10 @@ fn invalid_rows_are_skipped() {
     let output = assert_accounts("invalid.csv", &["1,29.5,0,29.5,false"]);
     let report = stderr(&output);
     assert!(report.starts_with("skipped 11 of 13 rows\n"), "{report}");
-    assert!(report.contains("line 3: amount is not a plain decimal number"));
-    assert!(report.contains("line 4: amount must be greater than zero"));
-    assert!(report.contains("line 5: amount has more than four decimal places"));
-    assert!(report.contains("line 6: deposits and withdrawals need an amount"));
+    assert!(report.contains("row 2: amount is not a plain decimal number"));
+    assert!(report.contains("row 3: amount must be greater than zero"));
+    assert!(report.contains("row 4: amount has more than four decimal places"));
+    assert!(report.contains("row 5: deposits and withdrawals need an amount"));
 }
 
 #[test]
@@ -203,4 +203,40 @@ fn unreadable_input_fails_without_output() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout(&output), "");
     assert!(stderr(&output).starts_with("error:"));
+}
+
+#[test]
+fn a_missing_header_fails_without_output() {
+    let output = run_file(&temp_input("no_header.csv", b"deposit,1,1,5\n"));
+    assert_failure(&output, 1, "the header row has no \"type\" column");
+}
+
+#[test]
+fn a_closed_stderr_does_not_crash_the_run() {
+    let mut child = engine()
+        // Enough skipped rows to have something to report.
+        .arg(fixture("invalid.csv"))
+        .stdout(Stdio::piped())
+        .stderr(closed_pipe())
+        .spawn()
+        .expect("binary should start");
+    assert!(child.wait().expect("binary should exit").success());
+}
+
+#[test]
+fn a_failed_write_is_an_error() {
+    let output = engine()
+        .arg(fixture("basic.csv"))
+        .stdout(closed_pipe())
+        .output()
+        .expect("binary should start");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("cannot write output"));
+}
+
+/// The writing end of a pipe that nobody reads.
+fn closed_pipe() -> Stdio {
+    let (reader, writer) = std::io::pipe().expect("pipe should open");
+    drop(reader);
+    writer.into()
 }
