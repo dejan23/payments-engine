@@ -10,7 +10,14 @@ balances as CSV.
 cargo run -- transactions.csv > accounts.csv
 ```
 
-The input path is the only argument. Accounts go to stdout, sorted by client:
+That uses one thread. To spread the work over several, pass a number from 1 to
+64:
+
+```
+cargo run --release -- --threads 8 transactions.csv > accounts.csv
+```
+
+Accounts go to stdout, sorted by client:
 
 ```
 client,available,held,total,locked
@@ -20,8 +27,8 @@ client,available,held,total,locked
 
 Anything meant for a person goes to stderr. Exit code 0 means the file was
 processed, 1 means the input could not be opened or read, its header is
-missing a column, or the output could not be written, and 2 means the wrong
-number of arguments. If the arguments or the input are at fault, stdout stays
+missing a column, or the output could not be written, and 2 means wrong
+arguments. If the arguments or the input are at fault, stdout stays
 empty. A write that fails partway can leave partial output behind.
 
 ## Layout
@@ -29,14 +36,17 @@ empty. A write that fails partway can leave partial output behind.
 | File | What it holds |
 | --- | --- |
 | `src/main.rs` | Arguments, stdout, stderr and exit codes |
-| `src/lib.rs` | `run`, which streams rows into the engine and writes the accounts |
+| `src/lib.rs` | What the library exports |
+| `src/runner/mod.rs` | Reading rows, writing accounts and the summary, shared by both runners |
+| `src/runner/single.rs` | The single-threaded run, used by default |
+| `src/runner/multi.rs` | The multithreaded run |
 | `src/transaction.rs` | `Amount`, the raw CSV row and the validated `Transaction` |
 | `src/account.rs` | One client's balances and the operations allowed on them |
 | `src/engine.rs` | Accounts, stored deposits and the dispute rules |
 | `src/error.rs` | Error types |
 | `tests/cli.rs` | End-to-end tests against `tests/fixtures/*.csv` |
 | `examples/generate.rs` | Generator for large sample files |
-| `scripts/bench.sh` | Time and memory benchmark |
+| `scripts/bench.sh` | Benchmark that compares both runners and writes `BENCHMARKS.md` |
 
 ## Assumptions
 
@@ -130,30 +140,49 @@ size of the file. It depends on two maps:
 - deposits, one entry each, kept for the whole run because any deposit can be
   disputed later.
 
-`scripts/bench.sh` generates sample files in `samples/` (not committed) and
-runs a release build on each one three times, then prints this table. Pass row
-counts to choose other sizes. The files are random but reproducible: about 55% deposits, 38%
-withdrawals and 7% disputes, resolves and chargebacks. On an Apple M1 Pro:
+Padded fields are accepted, but trimming a row means copying it. Each row is
+checked for padding first and trimmed only if it has some, which took the run
+time of files without padding down by about half.
 
-| Rows | File size | Time | Rows per second | Peak memory |
-| ---: | ---: | ---: | ---: | ---: |
-| 100000 | 2.9 MB | 0.04 s | 2.5 million | 11 MB |
-| 1000000 | 30.2 MB | 0.29 s | 3.4 million | 65 MB |
-| 10000000 | 312.1 MB | 2.94 s | 3.4 million | 432 MB |
+`scripts/bench.sh` runs both versions on generated files, checks that they
+give the same accounts, and writes time, CPU and memory to
+[BENCHMARKS.md](BENCHMARKS.md). Pass row counts to choose other sizes, and set
+`THREADS` or `RUNS` to change the rest:
 
-The times are the median of the three runs. Memory follows the number of
-stored deposits, at roughly 80 to 120 bytes each depending on how full the
-hash table is. A file that used most of the `u32` transaction ID range for
-deposits would not fit in memory on an ordinary machine. The next step there
-would be a more compact deposit record or a store on disk.
+```
+THREADS="1 4" RUNS=3 scripts/bench.sh 1000000
+```
 
-Padded fields are accepted, but trimming a row means copying it. `run` checks
-for padding first and trims only the rows that have some. On the files above,
-which have none, that takes about half the time of trimming every row.
+The files are random but reproducible: about 55% deposits, 38% withdrawals and
+7% disputes, resolves and chargebacks. They go to `samples/`, which is not
+committed.
+
+Memory follows the number of stored deposits, at roughly 80 to 120 bytes each
+depending on how full the hash table is. A file that used most of the `u32`
+transaction ID range for deposits would not fit in memory on an ordinary
+machine. The next step there would be a more compact deposit record or a store
+on disk.
+
+## One thread or several
+
+The default is one thread. It is the simpler version and the one to trust if
+the two ever disagree. `--threads` picks the multithreaded one, which splits
+the clients over workers that each own an `Engine`, so the rules are the same
+code and no balance is shared or locked. `src/runner/multi.rs` explains how
+the rows of a client stay in order.
+
+It gives the same output with two exceptions:
+
+- Workers do not see each other's deposits. If two clients use the same
+  deposit ID, which the task says will not happen, both deposits may be
+  accepted. A dispute that names another client's deposit is still ignored,
+  but may be reported as an unknown deposit.
+- The input is cut into chunks at line feeds, so a quoted field with a line
+  break inside, or a quote that is never closed, can be read differently.
 
 ## Many concurrent streams
 
-`run` takes any `Read`, so a TCP stream works the same as a file. To serve
+Both runners take any `Read`, so a TCP stream works the same as a file. To serve
 thousands of streams against one shared ledger I would not put a lock around
 the engine. I would shard by client ID: each worker thread owns its own
 `Engine` and receives the transactions for its clients over a channel, in

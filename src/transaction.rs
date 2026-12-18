@@ -85,6 +85,18 @@ pub enum Transaction {
     },
 }
 
+impl Transaction {
+    pub fn client(&self) -> ClientId {
+        match *self {
+            Self::Deposit { client, .. }
+            | Self::Withdrawal { client, .. }
+            | Self::Dispute { client, .. }
+            | Self::Resolve { client, .. }
+            | Self::Chargeback { client, .. } => client,
+        }
+    }
+}
+
 /// One CSV row exactly as it appears in the input, before validation.
 #[derive(Debug, Deserialize)]
 pub(crate) struct RawRecord<'a> {
