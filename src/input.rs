@@ -19,11 +19,15 @@ impl<R: Read> TransactionReader<R> {
     /// Reads the header row and fails unless it names every column once.
     pub fn new(input: R) -> Result<Self, RunError> {
         let mut reader = csv::ReaderBuilder::new()
-            .trim(csv::Trim::Headers)
             // Dispute rows may leave out the trailing amount column.
             .flexible(true)
             .from_reader(input);
-        let headers = reader.headers().map_err(RunError::Read)?.clone();
+        let mut headers = reader.headers().map_err(RunError::Read)?.clone();
+        // Checked first, because trimming would remove a break at the edge.
+        if has_line_break(&headers) {
+            return Err(RunError::HeaderLineBreak);
+        }
+        headers.trim();
         check_columns(&headers)?;
         Ok(Self {
             reader,
@@ -67,14 +71,11 @@ impl<R: Read> Iterator for TransactionReader<R> {
 }
 
 /// Fails on a missing, misspelled or repeated column, which would otherwise make
-/// every row look malformed, and on a line break. Other columns are ignored. An
-/// empty file has no header and no rows, and is fine.
+/// every row look malformed. Other columns are ignored. An empty file has no
+/// header and no rows, and is fine.
 fn check_columns(headers: &StringRecord) -> Result<(), RunError> {
     if headers.is_empty() {
         return Ok(());
-    }
-    if has_line_break(headers) {
-        return Err(RunError::HeaderLineBreak);
     }
     for column in COLUMNS {
         match headers.iter().filter(|header| *header == column).count() {

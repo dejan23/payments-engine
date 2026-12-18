@@ -57,10 +57,10 @@ Where the task left room, I picked what a bank would most likely want.
   If the client does not match, the row is ignored.
 - A resolved deposit can be disputed again. A second dispute on a deposit that
   is already disputed is ignored. A charged back deposit is final.
-- A deposit that reuses an existing deposit ID is ignored. Withdrawal IDs are
-  not stored, so a repeated withdrawal ID is not detected and the withdrawal
-  is applied again. Catching that would mean remembering every withdrawal for
-  the sake of an input error the task says will not happen.
+- IDs are unique across deposits and withdrawals, so a deposit or withdrawal
+  that reuses one is ignored. Otherwise a withdrawal sent twice would be paid
+  twice. Only applied transactions count: one that was refused, for example for
+  insufficient funds, can be sent again with the same ID.
 - A deposit or withdrawal row creates the account for its client even when
   the row is then refused, so a failed withdrawal for a new client shows up
   as an account with zero balances. Dispute rows never create accounts, and
@@ -137,21 +137,22 @@ any balance or dispute state changes.
 ## Efficiency
 
 Rows are read and applied one at a time, so the file is never loaded as a whole.
-Memory is O(c + d + r):
+Memory is O(c + d + w + r):
 
 - c is the number of clients, at most 65,536;
 - d is the number of accepted deposits, all kept because any of them can be
   disputed later;
+- w is the number of applied withdrawals, of which only the IDs are kept;
 - r is the size of the largest row, since one row is held at a time.
 
 In practice d decides. With files of 1 to 10 million deposits, peak memory came
 to between 60 and 120 bytes per deposit, highest just after the hash table had
-to grow.
+to grow. A withdrawal took between 12 and 25 bytes.
 
-On an Apple M1 Pro, a release build takes about 3 seconds and 430 MB of memory
+On an Apple M1 Pro, a release build takes about 3.7 seconds and 430 MB of memory
 for ten million rows (312 MB), a little over half of them deposits. `Cargo.toml`
 turns on optimisation for plain `cargo run` as well, which would otherwise be
-about eight times slower. Multithreaded versions were up to five times as fast,
+about eight times slower. Multithreaded versions were up to six times as fast,
 but not worth the extra code here. [BENCHMARKS.md](BENCHMARKS.md) has the
 comparison.
 
@@ -160,8 +161,9 @@ machine. They could go into a file indexed by transaction ID, so the ID itself
 takes no space. Packed by hand, a record needs 11 bytes: 8 for the amount in
 ten-thousandths, 2 for the client and 1 for the state. A plain Rust struct would
 be padded to 16. Unwritten parts of such a file read as zeros, so state 0 can
-mean that an ID is unused. The full range is about 47 GB, and the amount limit
-would have to drop to about 900 trillion to fit in 8 bytes.
+mean that an ID is unused, and another state can mark a withdrawal. The full
+range is about 47 GB, and the amount limit would have to drop to about 900
+trillion to fit in 8 bytes.
 
 ## Many concurrent TCP streams
 
@@ -179,5 +181,5 @@ runtime and close the ones that stay silent too long.
 
 Two things would need a decision first. Rows on different streams have no fixed
 order, so a dispute could arrive before its deposit unless each client keeps to
-one stream. And a deposit ID used by two clients would go unnoticed, because
-their workers do not see each other's deposits.
+one stream. And an ID used by two clients would go unnoticed, because their
+workers do not see each other's transactions.

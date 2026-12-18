@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use crate::account::Account;
 use crate::error::LedgerError;
@@ -9,8 +9,10 @@ use crate::transaction::{Amount, ClientId, Transaction, TxId};
 #[derive(Debug, Default)]
 pub struct Engine {
     accounts: HashMap<ClientId, Account>,
-    // Only deposits can be disputed, so only deposits are remembered.
     deposits: HashMap<TxId, Deposit>,
+    // Withdrawals cannot be disputed. Their IDs are kept only to refuse a
+    // second transaction with the same one.
+    withdrawals: HashSet<TxId>,
 }
 
 #[derive(Debug)]
@@ -37,9 +39,7 @@ impl Engine {
     pub fn apply(&mut self, transaction: Transaction) -> Result<(), LedgerError> {
         match transaction {
             Transaction::Deposit { client, tx, amount } => self.deposit(client, tx, amount),
-            Transaction::Withdrawal { client, amount, .. } => {
-                self.accounts.entry(client).or_default().withdraw(amount)
-            }
+            Transaction::Withdrawal { client, tx, amount } => self.withdraw(client, tx, amount),
             Transaction::Dispute { client, tx } => self.dispute(client, tx),
             Transaction::Resolve { client, tx } => self.resolve(client, tx),
             Transaction::Chargeback { client, tx } => self.chargeback(client, tx),
@@ -55,8 +55,11 @@ impl Engine {
 
     fn deposit(&mut self, client: ClientId, tx: TxId, amount: Amount) -> Result<(), LedgerError> {
         let account = self.accounts.entry(client).or_default();
+        if self.withdrawals.contains(&tx) {
+            return Err(LedgerError::DuplicateTransaction(tx));
+        }
         let Entry::Vacant(slot) = self.deposits.entry(tx) else {
-            return Err(LedgerError::DuplicateDeposit(tx));
+            return Err(LedgerError::DuplicateTransaction(tx));
         };
         account.deposit(amount)?;
         slot.insert(Deposit {
@@ -64,6 +67,16 @@ impl Engine {
             amount,
             state: DepositState::Settled,
         });
+        Ok(())
+    }
+
+    fn withdraw(&mut self, client: ClientId, tx: TxId, amount: Amount) -> Result<(), LedgerError> {
+        let account = self.accounts.entry(client).or_default();
+        if self.deposits.contains_key(&tx) || self.withdrawals.contains(&tx) {
+            return Err(LedgerError::DuplicateTransaction(tx));
+        }
+        account.withdraw(amount)?;
+        self.withdrawals.insert(tx);
         Ok(())
     }
 
@@ -222,14 +235,46 @@ mod tests {
         let mut engine = engine_with(&[deposit(1, 1, "5")]);
         assert_eq!(
             engine.apply(deposit(1, 1, "5")),
-            Err(LedgerError::DuplicateDeposit(1))
+            Err(LedgerError::DuplicateTransaction(1))
         );
         assert_eq!(
             engine.apply(deposit(2, 1, "5")),
-            Err(LedgerError::DuplicateDeposit(1))
+            Err(LedgerError::DuplicateTransaction(1))
         );
         assert_eq!(state(&engine, 1), expect("5", "0", "5", false));
         assert_eq!(state(&engine, 2), expect("0", "0", "0", false));
+    }
+
+    #[test]
+    fn withdrawal_ids_cannot_be_reused() {
+        let mut engine = engine_with(&[deposit(1, 1, "10"), withdrawal(1, 2, "4")]);
+        for transaction in [
+            withdrawal(1, 2, "4"),
+            withdrawal(1, 1, "4"),
+            deposit(1, 2, "5"),
+        ] {
+            assert!(matches!(
+                engine.apply(transaction),
+                Err(LedgerError::DuplicateTransaction(_))
+            ));
+        }
+        assert_eq!(
+            engine.apply(dispute(1, 2)),
+            Err(LedgerError::UnknownDeposit(2))
+        );
+        assert_eq!(state(&engine, 1), expect("6", "0", "6", false));
+    }
+
+    #[test]
+    fn refused_withdrawal_can_be_sent_again() {
+        let mut engine = Engine::new();
+        assert_eq!(
+            engine.apply(withdrawal(1, 2, "4")),
+            Err(LedgerError::InsufficientFunds)
+        );
+        engine.apply(deposit(1, 1, "10")).unwrap();
+        engine.apply(withdrawal(1, 2, "4")).unwrap();
+        assert_eq!(state(&engine, 1), expect("6", "0", "6", false));
     }
 
     #[test]

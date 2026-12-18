@@ -181,12 +181,21 @@ mod tests {
     }
 
     #[test]
-    fn an_unclosed_quote_in_the_header_stops_the_run() {
-        let input = "type,client,tx,amount,\"note\ndeposit,1,1,5,x\n";
-        let mut output = Vec::new();
-        let result = run(input.as_bytes(), &mut output);
-        assert!(matches!(result, Err(RunError::HeaderLineBreak)));
-        assert!(output.is_empty());
+    fn a_line_break_in_the_header_stops_the_run() {
+        for input in [
+            "type,client,tx,amount,\"note\ndeposit,1,1,5,x\n",
+            // Line breaks only at the edges, where trimming would remove them.
+            "type,client,tx,amount,\"\ndeposit,1,1,5\n",
+            "type,client,tx,\"amount\n\"\ndeposit,1,1,5\n",
+        ] {
+            let mut output = Vec::new();
+            let result = run(input.as_bytes(), &mut output);
+            assert!(
+                matches!(result, Err(RunError::HeaderLineBreak)),
+                "{input:?}"
+            );
+            assert!(output.is_empty());
+        }
     }
 
     #[test]

@@ -36,8 +36,8 @@ pub enum LedgerError {
     InsufficientFunds,
     #[error("balance would leave the supported range")]
     BalanceOutOfRange,
-    #[error("deposit {0} already exists")]
-    DuplicateDeposit(TxId),
+    #[error("transaction {0} already exists")]
+    DuplicateTransaction(TxId),
     #[error("no deposit with id {0}")]
     UnknownDeposit(TxId),
     #[error("deposit {0} belongs to another client")]
