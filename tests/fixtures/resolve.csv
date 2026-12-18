@@ -1,0 +1,7 @@
+type,client,tx,amount
+deposit,4,10,20
+deposit,4,11,5
+deposit,5,12,9
+dispute,4,10,
+dispute,5,12,
+resolve,4,10,

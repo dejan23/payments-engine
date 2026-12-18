@@ -1,0 +1,52 @@
+use thiserror::Error;
+
+use crate::transaction::TxId;
+
+/// Why a CSV row could not be turned into a [`Transaction`](crate::Transaction).
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum RecordError {
+    #[error("row has more fields than the header")]
+    TooManyFields,
+    #[error("deposits and withdrawals need an amount")]
+    MissingAmount,
+    #[error("amount is not a plain decimal number")]
+    MalformedAmount,
+    #[error("amount must be greater than zero")]
+    NonPositiveAmount,
+    #[error("amount has more than four decimal places")]
+    TooManyDecimals,
+    #[error("amount is too large")]
+    AmountTooLarge,
+}
+
+/// Why a well-formed transaction was not applied. The ledger is left untouched.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum LedgerError {
+    #[error("account is locked")]
+    AccountLocked,
+    #[error("insufficient available funds")]
+    InsufficientFunds,
+    #[error("balance would leave the supported range")]
+    BalanceOutOfRange,
+    #[error("deposit {0} already exists")]
+    DuplicateDeposit(TxId),
+    #[error("no deposit with id {0}")]
+    UnknownDeposit(TxId),
+    #[error("deposit {0} belongs to another client")]
+    ClientMismatch(TxId),
+    #[error("deposit {0} is already under dispute")]
+    AlreadyDisputed(TxId),
+    #[error("deposit {0} is not under dispute")]
+    NotDisputed(TxId),
+    #[error("deposit {0} was already charged back")]
+    ChargedBack(TxId),
+}
+
+/// A failure that stops the whole run, as opposed to a single bad row.
+#[derive(Debug, Error)]
+pub enum RunError {
+    #[error("cannot read input: {0}")]
+    Read(#[source] csv::Error),
+    #[error("cannot write output: {0}")]
+    Write(#[source] csv::Error),
+}
